@@ -1,0 +1,37 @@
+name: record-class
+on:
+  workflow_dispatch:
+    inputs:
+      url: {description: 'Class URL', required: true}
+      minutes: {description: 'Minutes', required: true, default: '60'}
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Record in 5-min chunks
+        env:
+          ICE_POLICY: all
+          ICE_URL_MATCH: 'stun:'
+          ICE_SERVERS_JSON: '[{"urls":"stun:stun.l.google.com:19302"}]'
+        run: |
+          CHROME_BIN=$(python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
+          export CHROME_BIN
+          end=$((SECONDS + ${{ inputs.minutes }}*60)); n=0
+          while [ $SECONDS -lt $end ]; do
+            n=$((n+1)); secs=$((end-SECONDS)); [ $secs -gt 300 ] && secs=300
+            timeout 420 python record_full.py "${{ inputs.url }}" $secs out/chunk-$n || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: class-recording
+          path: out/*/full.mp4
+          retention-days: 7
