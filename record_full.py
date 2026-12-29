@@ -114,7 +114,7 @@ async def main():
             await pg.wait_for_timeout(5000)
             try:
                 alive = await pg.evaluate("""() => { let live=0; document.querySelectorAll('video,audio').forEach(el=>{ const s=el.srcObject; if(s) s.getTracks().forEach(t=>{ if(t.readyState==='live' && !el.paused) live++; }); });
-                    const m=document.body.innerText.match(/Users[ ]*(\d+)/); return {live, users: m?parseInt(m[1]):99, ended: document.body.innerText.includes('session is not started')}; }""")
+                    const m=document.body.innerText.match(/Users[ ]*(\d+)/); const op=!!document.querySelector('[class*=operator],[class*=owner],[class*=admin],[title*=operator i],[title*=owner i]'); return {live, operator: op, users: m?parseInt(m[1]):99, ended: document.body.innerText.includes('session is not started')}; }""")
             except Exception:
                 alive = {"live":0,"ended":False}
             if alive["live"] > 0 and not alive["ended"]:
@@ -130,7 +130,7 @@ async def main():
                         await pg.evaluate("""() => { const n=document.querySelector('#nickname'); if(n){ const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(n,'Guest'); n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } const b=document.querySelector('#btn_guest'); if(b) b.click(); }""")
                     except Exception as e:
                         print("RELOAD ERR", e, flush=True)
-                if (alive["ended"] and dead >= 6) or (alive.get("users",99) <= 3 and dead >= 60):
+                if (alive["ended"] and dead >= 6) or (alive.get("users",99) <= 3 and not alive.get("operator") and dead >= 60):
                     print("SESSION CLOSED, stopping recording", flush=True)
                     break
             stats = await pg.evaluate("""async () => { const out=[]; for(const pc of window.__pcs){ try{ const s=await pc.getStats(); s.forEach(r=>{ if(r.type==='inbound-rtp') out.push({kind:r.kind,bytes:r.bytesReceived,frames:r.framesDecoded,packets:r.packetsReceived,lost:r.packetsLost,audioLevel:r.audioLevel}); }); }catch(e){} } return out; }""")
