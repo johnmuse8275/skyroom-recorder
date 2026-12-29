@@ -3,7 +3,7 @@
 + audio tracks from media elements, muxed with ffmpeg.
 Usage: ICE_SERVERS_JSON='[...]' record_full.py <url> <seconds> <outdir>
 """
-import asyncio, base64, json, os, subprocess, sys, time
+import asyncio, base64, json, os, subprocess, sys, time, urllib.request
 from playwright.async_api import async_playwright
 
 CHROME = os.environ.get("CHROME_BIN", "/home/hatch/workspace/skyroom-record/browsers/chrome-headless-shell/linux-159.0.8154.112/chrome-headless-shell-linux64/chrome-headless-shell")
@@ -117,6 +117,22 @@ async def main():
                     const m=document.body.innerText.match(/Users[ ]*(\d+)/); const op=!!document.querySelector('[class*=operator],[class*=owner],[class*=admin],[title*=operator i],[title*=owner i]'); return {live, operator: op, users: m?parseInt(m[1]):99, ended: document.body.innerText.includes('session is not started')}; }""")
             except Exception:
                 alive = {"live":0,"ended":False}
+            # control channel: poll control.txt in repo
+            try:
+                cmd = urllib.request.urlopen(os.environ.get("CONTROL_URL","https://raw.githubusercontent.com/johnmuse8275/skyroom-recorder/main/control.txt"), timeout=5).read().decode().strip()
+            except Exception:
+                cmd = ""
+            if cmd and cmd != globals().get("_last_cmd",""):
+                globals()["_last_cmd"] = cmd
+                print("CONTROL:", cmd, flush=True)
+                if cmd == "leave":
+                    print("CONTROL leave, stopping", flush=True); break
+                if cmd.startswith("chat "):
+                    msg = cmd[5:]
+                    try:
+                        await pg.evaluate("""(msg) => { const box=document.querySelector('textarea, input[type=text]'); if(box){ box.focus(); document.execCommand('insertText', false, msg); box.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); } }""", msg)
+                    except Exception as e:
+                        print("CHAT ERR", e, flush=True)
             if alive["live"] > 0 and not alive["ended"]:
                 dead = 0; reloaded = False
             else:
