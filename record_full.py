@@ -56,11 +56,11 @@ async def main():
         pg.on("console", lambda m: print("console", m.type, m.text[:200], flush=True))
         await pg.goto(url, wait_until="commit", timeout=60000)
         await pg.wait_for_timeout(8000)
-        await pg.evaluate("""() => { const n=document.querySelector('#nickname'); const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(n,'Guest'); n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); }""")
+        await pg.evaluate("""() => { const n=document.querySelector('#nickname')||document.querySelector('input[type=text]'); if(n){ try{ const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(n,'Guest'); }catch(e){ n.value='Guest'; } n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } }""")
         try:
-            await pg.click("#btn_guest", timeout=8000)
+            await pg.click("#btn_guest", timeout=5000)
         except Exception:
-            await pg.evaluate("() => document.querySelector('#btn_guest').click()")
+            await pg.evaluate("""() => { const b=document.querySelector('#btn_guest')||[...document.querySelectorAll('button')].find(x=>/join|ask to join|ورود/i.test(x.innerText)); if(b) b.click(); }""")
         # wait for room + live tracks
         for i in range(45):
             info = await pg.evaluate("""() => { const t={v:0,a:0,els:[]}; document.querySelectorAll('video,audio').forEach(el=>{ if(el.srcObject){ el.srcObject.getTracks().forEach(tr=>{ if(tr.readyState==='live') t[tr.kind==='video'?'v':'a']++; }); t.els.push({tag:el.tagName,w:el.videoWidth||0,h:el.videoHeight||0,paused:el.paused,ct:el.currentTime}); } }); return t; }""")
