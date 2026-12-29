@@ -60,12 +60,19 @@ async def main():
         try:
             await pg.click("#btn_guest", timeout=5000)
         except Exception:
-            await pg.evaluate("""() => { const b=document.querySelector('#btn_guest')||[...document.querySelectorAll('button')].find(x=>/join|ask to join|ورود/i.test(x.innerText)); if(b) b.click(); }""")
+            await pg.evaluate("""() => { const b=document.querySelector('#btn_guest')||[...document.querySelectorAll('button')].find(x=>/join|ask to join|guest|مهمان|ورود/i.test(x.innerText)); if(b) b.click(); }""")
         # wait for room + live tracks
         for i in range(45):
-            info = await pg.evaluate("""() => { const t={v:0,a:0,els:[]}; document.querySelectorAll('video,audio').forEach(el=>{ if(el.srcObject){ el.srcObject.getTracks().forEach(tr=>{ if(tr.readyState==='live') t[tr.kind==='video'?'v':'a']++; }); t.els.push({tag:el.tagName,w:el.videoWidth||0,h:el.videoHeight||0,paused:el.paused,ct:el.currentTime}); } }); return t; }""")
+            try:
+                info = await pg.evaluate("""() => { const t={v:0,a:0,els:[]}; document.querySelectorAll('video,audio').forEach(el=>{ if(el.srcObject){ el.srcObject.getTracks().forEach(tr=>{ if(tr.readyState==='live') t[tr.kind==='video'?'v':'a']++; }); t.els.push({tag:el.tagName,w:el.videoWidth||0,h:el.videoHeight||0,paused:el.paused,ct:el.currentTime}); } }); return t; }""")
+            except Exception:
+                info={"v":0,"a":0,"els":[]}
             if info["a"] and (info["v"] or i>15):
                 print("TRACKS", info, flush=True); break
+            try:
+                await pg.evaluate("""() => { const b=[...document.querySelectorAll('button')].find(x=>/join as guest|ask to join|join now/i.test(x.innerText)); if(b) b.click(); }""")
+            except Exception:
+                pass
             await pg.wait_for_timeout(2000)
         else:
             print("NO LIVE TRACKS", info, flush=True)
