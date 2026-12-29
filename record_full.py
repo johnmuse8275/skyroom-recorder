@@ -110,6 +110,15 @@ async def main():
         # stats during recording
         end = time.time() + seconds
         dead = 0; reloaded = False
+        import threading
+        def _ntfy():
+            try:
+                req = urllib.request.Request("https://ntfy.sh/muse-skyroom-8275/raw")
+                for line in urllib.request.urlopen(req, timeout=3600):
+                    globals()["_ntfy_cmd"] = line.decode().strip()
+            except Exception as e:
+                print("NTFY ERR", e, flush=True)
+        threading.Thread(target=_ntfy, daemon=True).start()
         while time.time() < end:
             await pg.wait_for_timeout(5000)
             try:
@@ -117,11 +126,9 @@ async def main():
                     const m=document.body.innerText.match(/Users[ ]*(\d+)/); const op=!!document.querySelector('[class*=operator],[class*=owner],[class*=admin],[title*=operator i],[title*=owner i]'); return {live, operator: op, users: m?parseInt(m[1]):99, ended: document.body.innerText.includes('session is not started')}; }""")
             except Exception:
                 alive = {"live":0,"ended":False}
-            # control channel: poll control.txt in repo
-            try:
-                cmd = urllib.request.urlopen(os.environ.get("CONTROL_URL","https://raw.githubusercontent.com/johnmuse8275/skyroom-recorder/main/control.txt"), timeout=5).read().decode().strip()
-            except Exception:
-                cmd = ""
+            # control channel: ntfy.sh topic (instant push)
+            cmd = globals().get("_ntfy_cmd","")
+            globals()["_ntfy_cmd"] = ""
             if cmd and cmd != globals().get("_last_cmd",""):
                 globals()["_last_cmd"] = cmd
                 print("CONTROL:", cmd, flush=True)
