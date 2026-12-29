@@ -109,8 +109,30 @@ async def main():
         await cdp.send("Page.startScreencast", {"format":"jpeg","quality":55,"maxWidth":1280,"maxHeight":800,"everyNthFrame":2})
         # stats during recording
         end = time.time() + seconds
+        dead = 0; reloaded = False
         while time.time() < end:
             await pg.wait_for_timeout(5000)
+            try:
+                alive = await pg.evaluate("""() => { let live=0; document.querySelectorAll('video,audio').forEach(el=>{ const s=el.srcObject; if(s) s.getTracks().forEach(t=>{ if(t.readyState==='live' && !el.paused) live++; }); });
+                    return {live, ended: document.body.innerText.includes('session is not started')}; }""")
+            except Exception:
+                alive = {"live":0,"ended":False}
+            if alive["live"] > 0 and not alive["ended"]:
+                dead = 0; reloaded = False
+            else:
+                dead += 1
+                print(f"DEAD check {dead} {alive}", flush=True)
+                if dead == 6 and not reloaded:
+                    print("RELOADING page", flush=True); reloaded = True
+                    try:
+                        await pg.reload(wait_until="commit", timeout=30000)
+                        await pg.wait_for_timeout(8000)
+                        await pg.evaluate("""() => { const n=document.querySelector('#nickname'); if(n){ const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(n,'Guest'); n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } const b=document.querySelector('#btn_guest'); if(b) b.click(); }""")
+                    except Exception as e:
+                        print("RELOAD ERR", e, flush=True)
+                if dead >= 18:
+                    print("CLASS ENDED, stopping recording", flush=True)
+                    break
             stats = await pg.evaluate("""async () => { const out=[]; for(const pc of window.__pcs){ try{ const s=await pc.getStats(); s.forEach(r=>{ if(r.type==='inbound-rtp') out.push({kind:r.kind,bytes:r.bytesReceived,frames:r.framesDecoded,packets:r.packetsReceived,lost:r.packetsLost,audioLevel:r.audioLevel}); }); }catch(e){} } return out; }""")
             print(f"t={time.time()-t0:.0f}s frames={len(frames)} stats={stats}", flush=True)
         await cdp.send("Page.stopScreencast")
