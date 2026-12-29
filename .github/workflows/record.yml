@@ -24,11 +24,7 @@ jobs:
         run: |
           CHROME_BIN=$(python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
           export CHROME_BIN
-          end=$((SECONDS + ${{ inputs.minutes }}*60)); n=0
-          while [ $SECONDS -lt $end ]; do
-            n=$((n+1)); secs=$((end-SECONDS)); [ $secs -gt 300 ] && secs=300
-            timeout 420 python record_full.py "${{ inputs.url }}" $secs out/chunk-$n || true
-          done
+          timeout $(( ${{ inputs.minutes }}*60 + 300 )) python record_full.py "${{ inputs.url }}" $(( ${{ inputs.minutes }}*60 )) out/chunk-1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
