@@ -130,8 +130,8 @@ async def main():
                         await pg.evaluate("""() => { const n=document.querySelector('#nickname'); if(n){ const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(n,'Guest'); n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } const b=document.querySelector('#btn_guest'); if(b) b.click(); }""")
                     except Exception as e:
                         print("RELOAD ERR", e, flush=True)
-                if dead >= 18:
-                    print("CLASS ENDED, stopping recording", flush=True)
+                if alive["ended"] and dead >= 6:
+                    print("SESSION CLOSED, stopping recording", flush=True)
                     break
             stats = await pg.evaluate("""async () => { const out=[]; for(const pc of window.__pcs){ try{ const s=await pc.getStats(); s.forEach(r=>{ if(r.type==='inbound-rtp') out.push({kind:r.kind,bytes:r.bytesReceived,frames:r.framesDecoded,packets:r.packetsReceived,lost:r.packetsLost,audioLevel:r.audioLevel}); }); }catch(e){} } return out; }""")
             print(f"t={time.time()-t0:.0f}s frames={len(frames)} stats={stats}", flush=True)
