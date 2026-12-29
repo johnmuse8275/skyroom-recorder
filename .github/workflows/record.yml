@@ -19,6 +19,7 @@ jobs:
       - name: Record in 5-min chunks
         env:
           ICE_POLICY: all
+          CONTROL_KEY: ${{ secrets.CONTROL_KEY }}
           ICE_URL_MATCH: 'stun:'
           ICE_SERVERS_JSON: '[{"urls":"stun:stun.l.google.com:19302"}]'
         run: |

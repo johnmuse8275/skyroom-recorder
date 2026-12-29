@@ -134,7 +134,16 @@ async def main():
             except Exception:
                 alive = {"live":0,"ended":False}
             # control channel: ntfy.sh topic (instant push)
-            cmd = globals().get("_ntfy_cmd","")
+            raw = globals().get("_ntfy_cmd","")
+            cmd = ""
+            if raw:
+                import hmac, hashlib
+                key = os.environ.get("CONTROL_KEY","")
+                parts = raw.rsplit("|",1)
+                if key and len(parts)==2 and hmac.compare_digest(parts[1], hmac.new(key.encode(), parts[0].encode(), hashlib.sha256).hexdigest()[:16]):
+                    cmd = parts[0]
+                else:
+                    print("CONTROL rejected unsigned", flush=True)
             globals()["_ntfy_cmd"] = ""
             if cmd and cmd != globals().get("_last_cmd",""):
                 globals()["_last_cmd"] = cmd
