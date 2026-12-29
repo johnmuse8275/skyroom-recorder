@@ -157,6 +157,11 @@ async def main():
                 print("CONTROL:", cmd, flush=True)
                 if cmd == "leave":
                     print("CONTROL leave, stopping", flush=True); break
+                if cmd.startswith("js "):
+                    try:
+                        print("JS RESULT", await pg.evaluate(cmd[3:]), flush=True)
+                    except Exception as e:
+                        print("JS ERR", e, flush=True)
                 if cmd.startswith("chat "):
                     msg = cmd[5:]
                     try:
