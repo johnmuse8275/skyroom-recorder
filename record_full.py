@@ -79,8 +79,10 @@ async def main():
             print("BODY", (await pg.evaluate("() => document.body.innerText.slice(0,300)")).replace("\n"," | "), flush=True)
             await b.close(); return
         await pg.wait_for_timeout(3000)
-        # start audio recording in page
-        await pg.evaluate("""() => {
+        audio_segs=[]
+        async def start_audio():
+            seg=len(audio_segs); audio_segs.append(seg)
+            await pg.evaluate("""() => {
             const tracks=[]; const seen=new Set();
             document.querySelectorAll('video,audio').forEach(el=>{ const s=el.srcObject; if(!s) return;
               s.getAudioTracks().forEach(t=>{ if(t.readyState==='live' && !seen.has(t.id)){seen.add(t.id);tracks.push(t);} }); });
@@ -93,16 +95,21 @@ async def main():
             const rec = new MediaRecorder(stream, {mimeType:'audio/webm;codecs=opus', audioBitsPerSecond:64000});
             window.__parts=[]; rec.ondataavailable=e=>{if(e.data.size)window.__parts.push(e.data);};
             window.__rec=rec; rec.start(1000);
-        }""")
-        print("AUDIO TRACKS", await pg.evaluate("() => window.__audioTracks"), flush=True)
-        audio_file = open(os.path.join(outdir,"audio.webm"),"wb")
-        async def on_chunk(src, b64):
-            audio_file.write(base64.b64decode(b64)); audio_file.flush()
-        await pg.expose_binding("__chunk", on_chunk)
-        await pg.evaluate("""() => { window.__rec.ondataavailable = async e => { if(!e.data.size) return;
-            const buf = await e.data.arrayBuffer(); let bin=''; const bytes=new Uint8Array(buf);
-            for(let i=0;i<bytes.length;i+=0x8000) bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
-            window.__chunk(btoa(bin)); }; }""")
+            }""")
+            print("AUDIO TRACKS", await pg.evaluate("() => window.__audioTracks"), flush=True)
+            audio_file = open(os.path.join(outdir,f"audio-{seg}.webm"),"wb")
+            async def on_chunk(src, b64, _f=audio_file):
+                _f.write(base64.b64decode(b64)); _f.flush()
+            globals()["_on_chunk"]=on_chunk
+            try:
+                await pg.expose_binding("__chunk", lambda src,b64: globals()["_on_chunk"](src,b64))
+            except Exception:
+                pass
+            await pg.evaluate("""() => { window.__rec.ondataavailable = async e => { if(!e.data.size) return;
+                const buf = await e.data.arrayBuffer(); let bin=''; const bytes=new Uint8Array(buf);
+                for(let i=0;i<bytes.length;i+=0x8000) bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
+                window.__chunk(btoa(bin)); }; }""")
+        await start_audio()
         # CDP screencast of full page
         cdp = await ctx.new_cdp_session(pg)
         t0 = time.time()
@@ -150,11 +157,6 @@ async def main():
                 print("CONTROL:", cmd, flush=True)
                 if cmd == "leave":
                     print("CONTROL leave, stopping", flush=True); break
-                if cmd.startswith("js "):
-                    try:
-                        print("JS RESULT", await pg.evaluate(cmd[3:]), flush=True)
-                    except Exception as e:
-                        print("JS ERR", e, flush=True)
                 if cmd.startswith("chat "):
                     msg = cmd[5:]
                     try:
@@ -172,6 +174,8 @@ async def main():
                         await pg.reload(wait_until="commit", timeout=30000)
                         await pg.wait_for_timeout(8000)
                         await pg.evaluate("""() => { const n=document.querySelector('#nickname'); if(n){ const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(n,'Guest'); n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } const b=document.querySelector('#btn_guest'); if(b) b.click(); }""")
+                        await pg.wait_for_timeout(5000)
+                        await start_audio()
                     except Exception as e:
                         print("RELOAD ERR", e, flush=True)
                 if (alive["ended"] and dead >= 6) or (alive.get("users",99) <= 3 and not alive.get("operator") and dead >= 60):
@@ -199,6 +203,12 @@ async def main():
     with open(os.path.join(outdir,"frames.txt"),"w") as f:
         f.write("\n".join(lines))
     out = os.path.join(outdir,"full.mp4")
+    segs=sorted([f for f in os.listdir(outdir) if f.startswith("audio-") and f.endswith(".webm")])
+    if len(segs)>1:
+        with open(os.path.join(outdir,"audio.txt"),"w") as f: f.write("\n".join(f"file '{x}'" for x in segs))
+        subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i",os.path.join(outdir,"audio.txt"),"-c","copy",os.path.join(outdir,"audio.webm")])
+    elif segs:
+        os.rename(os.path.join(outdir,segs[0]),os.path.join(outdir,"audio.webm"))
     r = subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i",os.path.join(outdir,"frames.txt"),
                         "-i",os.path.join(outdir,"audio.webm"),
                         "-vf","fps=10,format=yuv420p","-c:v","libx264","-preset","veryfast","-c:a","aac","-shortest",out],
