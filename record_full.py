@@ -54,7 +54,7 @@ async def main():
         await ctx.add_init_script(init_script(ice))
         pg = await ctx.new_page()
         pg.on("console", lambda m: print("console", m.type, m.text[:200], flush=True))
-        await pg.goto(url, wait_until="commit", timeout=60000)
+        await pg.goto(url + ("&hl=en" if "?" in url else "?hl=en") if "meet.google.com" in url else url, wait_until="commit", timeout=60000)
         await pg.wait_for_timeout(8000)
         await pg.evaluate("""() => { const n=document.querySelector('#nickname')||document.querySelector('input[type=text]'); if(n){ try{ const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(n,'Guest'); }catch(e){ n.value='Guest'; } n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } }""")
         try:
