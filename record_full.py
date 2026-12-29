@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Full-page Skyroom recorder: CDP screencast (whole page incl. board)
++ audio tracks from media elements, muxed with ffmpeg.
+Usage: ICE_SERVERS_JSON='[...]' record_full.py <url> <seconds> <outdir>
+"""
+import asyncio, base64, json, os, subprocess, sys, time
+from playwright.async_api import async_playwright
+
+CHROME = os.environ.get("CHROME_BIN", "/home/hatch/workspace/skyroom-record/browsers/chrome-headless-shell/linux-159.0.8154.112/chrome-headless-shell-linux64/chrome-headless-shell")
+
+def init_script(ice):
+    return """
+const ICESETS = %s; let __iceIdx = 0;
+const OrigPC = window.RTCPeerConnection;
+window.__pcs = [];
+window.RTCPeerConnection = function(config, ...rest) {
+  config = config || {};
+  config.iceServers = ICESETS[__iceIdx++ %% ICESETS.length]; console.log('PC ice set', __iceIdx);
+  config.iceTransportPolicy = '%s';
+  const pc = new OrigPC(config, ...rest);
+  window.__pcs.push(pc);
+  pc.addEventListener('iceconnectionstatechange', () => console.log('ICE', pc.iceConnectionState));
+  const VBW = %d;
+  if (VBW !== 0) {
+    const munge = d => { if (!d || !d.sdp) return d;
+      const lines = d.sdp.split(String.fromCharCode(10)); const out = []; let inVideo = false;
+      for (const l of lines) { if (l.startsWith('m=')) inVideo = l.startsWith('m=video');
+        if (inVideo && (l.startsWith('b=AS:') || l.startsWith('b=TIAS:'))) continue;
+        out.push(l); if (inVideo && l.startsWith('c=')) out.push('b=AS:' + VBW); if (VBW < 0 && l.startsWith('m=video')) { out[out.length-1] = l.replace(/m=video \d+/, 'm=video 0'); } }
+      return {type: d.type, sdp: out.join(String.fromCharCode(10))}; };
+    const osrd = pc.setRemoteDescription.bind(pc);
+    pc.setRemoteDescription = d => osrd(munge(d));
+    const osld = pc.setLocalDescription.bind(pc);
+    pc.setLocalDescription = d => osld(d && d.sdp ? munge(d) : d);
+  }
+  return pc;
+};
+window.RTCPeerConnection.prototype = OrigPC.prototype;
+""" % (json.dumps(ice), os.environ.get("ICE_POLICY","relay"), int(os.environ.get("VIDEO_BW_KBPS","0")))
+
+async def main():
+    url, seconds, outdir = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+    ice = json.loads(os.environ.get("ICE_SERVERS_JSON","[]"))
+    want=os.environ.get("ICE_URL_MATCH","turns:");
+    def filt(servers):
+        out=[{**s,"urls":[u for u in ([s["urls"]] if isinstance(s["urls"],str) else s["urls"]) if want in u]} for s in servers]
+        return [s for s in out if s["urls"]]
+    ice=[filt(x) for x in ice] if ice and isinstance(ice[0],list) else [filt(ice)]
+    os.makedirs(outdir, exist_ok=True)
+    frames = []
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path=CHROME, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--disable-dev-shm-usage"])
+        ctx = await b.new_context(ignore_https_errors=True, viewport={"width":1280,"height":800}, proxy=({"server":os.environ["PROXY"]} if os.environ.get("PROXY") else None))
+        await ctx.add_init_script(init_script(ice))
+        pg = await ctx.new_page()
+        pg.on("console", lambda m: print("console", m.type, m.text[:200], flush=True))
+        await pg.goto(url, wait_until="commit", timeout=60000)
+        await pg.wait_for_timeout(8000)
+        await pg.evaluate("""() => { const n=document.querySelector('#nickname'); const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(n,'Guest'); n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); }""")
+        try:
+            await pg.click("#btn_guest", timeout=8000)
+        except Exception:
+            await pg.evaluate("() => document.querySelector('#btn_guest').click()")
+        # wait for room + live tracks
+        for i in range(45):
+            info = await pg.evaluate("""() => { const t={v:0,a:0,els:[]}; document.querySelectorAll('video,audio').forEach(el=>{ if(el.srcObject){ el.srcObject.getTracks().forEach(tr=>{ if(tr.readyState==='live') t[tr.kind==='video'?'v':'a']++; }); t.els.push({tag:el.tagName,w:el.videoWidth||0,h:el.videoHeight||0,paused:el.paused,ct:el.currentTime}); } }); return t; }""")
+            if info["a"] and (info["v"] or i>15):
+                print("TRACKS", info, flush=True); break
+            await pg.wait_for_timeout(2000)
+        else:
+            print("NO LIVE TRACKS", info, flush=True)
+            print("BODY", (await pg.evaluate("() => document.body.innerText.slice(0,300)")).replace("\n"," | "), flush=True)
+            await b.close(); return
+        await pg.wait_for_timeout(3000)
+        # start audio recording in page
+        await pg.evaluate("""() => {
+            const tracks=[]; const seen=new Set();
+            document.querySelectorAll('video,audio').forEach(el=>{ const s=el.srcObject; if(!s) return;
+              s.getAudioTracks().forEach(t=>{ if(t.readyState==='live' && !seen.has(t.id)){seen.add(t.id);tracks.push(t);} }); });
+            window.__audioTracks = tracks.length;
+            const ac = new AudioContext(); const dest = ac.createMediaStreamDestination(); window.__ac=ac; window.__dest=dest; window.__seen=seen;
+            tracks.forEach(t=>{ try{ ac.createMediaStreamSource(new MediaStream([t])).connect(dest); }catch(e){} });
+            const stream = dest.stream;
+            setInterval(()=>{ ac.resume(); document.querySelectorAll('video,audio').forEach(el=>{ const s2=el.srcObject; if(!s2) return;
+              s2.getAudioTracks().forEach(t=>{ if(t.readyState==='live' && !window.__seen.has(t.id)){ window.__seen.add(t.id); try{ ac.createMediaStreamSource(new MediaStream([t])).connect(dest); }catch(e){} console.log('AUDIO TRACK ADDED'); } }); }); }, 2000);
+            const rec = new MediaRecorder(stream, {mimeType:'audio/webm;codecs=opus', audioBitsPerSecond:64000});
+            window.__parts=[]; rec.ondataavailable=e=>{if(e.data.size)window.__parts.push(e.data);};
+            window.__rec=rec; rec.start(1000);
+        }""")
+        print("AUDIO TRACKS", await pg.evaluate("() => window.__audioTracks"), flush=True)
+        audio_file = open(os.path.join(outdir,"audio.webm"),"wb")
+        async def on_chunk(src, b64):
+            audio_file.write(base64.b64decode(b64)); audio_file.flush()
+        await pg.expose_binding("__chunk", on_chunk)
+        await pg.evaluate("""() => { window.__rec.ondataavailable = async e => { if(!e.data.size) return;
+            const buf = await e.data.arrayBuffer(); let bin=''; const bytes=new Uint8Array(buf);
+            for(let i=0;i<bytes.length;i+=0x8000) bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
+            window.__chunk(btoa(bin)); }; }""")
+        # CDP screencast of full page
+        cdp = await ctx.new_cdp_session(pg)
+        t0 = time.time()
+        async def on_frame(params):
+            frames.append((time.time()-t0, None)); open(os.path.join(outdir, f"f{len(frames)-1:05d}.jpg"),"wb").write(base64.b64decode(params["data"]))
+            try:
+                await cdp.send("Page.screencastFrameAck", {"sessionId": params["sessionId"]})
+            except Exception:
+                pass
+        cdp.on("Page.screencastFrame", lambda params: asyncio.ensure_future(on_frame(params)))
+        await cdp.send("Page.startScreencast", {"format":"jpeg","quality":55,"maxWidth":1280,"maxHeight":800,"everyNthFrame":2})
+        # stats during recording
+        end = time.time() + seconds
+        while time.time() < end:
+            await pg.wait_for_timeout(5000)
+            stats = await pg.evaluate("""async () => { const out=[]; for(const pc of window.__pcs){ try{ const s=await pc.getStats(); s.forEach(r=>{ if(r.type==='inbound-rtp') out.push({kind:r.kind,bytes:r.bytesReceived,frames:r.framesDecoded,packets:r.packetsReceived,lost:r.packetsLost,audioLevel:r.audioLevel}); }); }catch(e){} } return out; }""")
+            print(f"t={time.time()-t0:.0f}s frames={len(frames)} stats={stats}", flush=True)
+        await cdp.send("Page.stopScreencast")
+        try:
+            await asyncio.wait_for(pg.evaluate("() => { try{window.__rec.stop()}catch(e){} }"), timeout=10)
+            await pg.wait_for_timeout(2000)
+        except Exception as e:
+            print("STOP ERR", e, flush=True)
+        audio_file.close()
+        await b.close()
+    # write frames + concat list
+    print(f"FRAMES total={len(frames)} span={frames[-1][0] if frames else 0:.1f}s", flush=True)
+    lines=[]
+    for i,(ts,data) in enumerate(frames):
+        name=f"f{i:05d}.jpg"
+        dur = (frames[i+1][0]-ts) if i+1 < len(frames) else 0.5
+        lines.append(f"file '{name}'\nduration {max(dur,0.04):.3f}")
+    if frames:
+        lines.append(f"file 'f{len(frames)-1:05d}.jpg'")
+    with open(os.path.join(outdir,"frames.txt"),"w") as f:
+        f.write("\n".join(lines))
+    out = os.path.join(outdir,"full.mp4")
+    r = subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i",os.path.join(outdir,"frames.txt"),
+                        "-i",os.path.join(outdir,"audio.webm"),
+                        "-vf","fps=10,format=yuv420p","-c:v","libx264","-preset","veryfast","-c:a","aac","-shortest",out],
+                       capture_output=True, text=True)
+    print("FFMPEG", r.returncode, r.stderr[-500:], flush=True)
+    if os.path.exists(out):
+        vol = subprocess.run(["ffmpeg","-i",out,"-af","volumedetect","-f","null","-"],capture_output=True,text=True).stderr
+        print([l.strip() for l in vol.splitlines() if "volume" in l], flush=True)
+        print("SAVED", out, os.path.getsize(out), flush=True)
+asyncio.run(main())
