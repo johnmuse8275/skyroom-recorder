@@ -189,7 +189,7 @@ async def main():
             await pg.wait_for_timeout(2000)
         except Exception as e:
             print("STOP ERR", e, flush=True)
-        audio_file.close()
+        pass  # audio segments flushed per chunk
         await b.close()
     # write frames + concat list
     print(f"FRAMES total={len(frames)} span={frames[-1][0] if frames else 0:.1f}s", flush=True)
