@@ -70,7 +70,7 @@ async def main():
             if info["a"] and (info["v"] or i>15):
                 print("TRACKS", info, flush=True); break
             try:
-                await pg.evaluate("""() => { const b=[...document.querySelectorAll('button')].find(x=>/join as guest|ask to join|join now|ادامه دادن به‌عنوان مهمان|درخواست پیوستن/i.test(x.innerText)); if(b) b.click(); }""")
+                await pg.evaluate("""() => { const els=[...document.querySelectorAll('button,[role=button]')]; const b=els.find(x=>/guest|مهمان/i.test(x.getAttribute('aria-label')||''))||els.find(x=>/join|پیوستن/i.test(x.getAttribute('aria-label')||''))||els.find(x=>/join as guest|ask to join|ادامه دادن به‌عنوان مهمان|درخواست پیوستن/i.test(x.innerText)); if(b) b.click(); }""")
             except Exception:
                 pass
             await pg.wait_for_timeout(2000)
