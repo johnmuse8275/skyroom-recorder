@@ -145,8 +145,8 @@ async def main():
             for raw in globals().pop("_ntfy_queue", []):
                 import hmac, hashlib
                 key = os.environ.get("CONTROL_KEY","")
-                parts = raw.rsplit("|",1)
-                if key and len(parts)==2 and hmac.compare_digest(parts[1], hmac.new(key.encode(), parts[0].encode(), hashlib.sha256).hexdigest()[:16]):
+                parts = raw.rsplit("|",2)
+                if key and len(parts)==3 and abs(time.time()-int(parts[1]))<120 and hmac.compare_digest(parts[2], hmac.new(key.encode(), (parts[0]+"|"+parts[1]).encode(), hashlib.sha256).hexdigest()[:16]):
                     cmds.append(parts[0])
                 else:
                     print("CONTROL rejected unsigned", flush=True)
