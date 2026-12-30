@@ -3,10 +3,45 @@
 + audio tracks from media elements, muxed with ffmpeg.
 Usage: ICE_SERVERS_JSON='[...]' record_full.py <url> <seconds> <outdir>
 """
-import asyncio, base64, json, os, subprocess, sys, time, urllib.request
+import asyncio, base64, hashlib, hmac, json, os, subprocess, sys, time, urllib.request
 from playwright.async_api import async_playwright
 
 CHROME = os.environ.get("CHROME_BIN", "/home/hatch/workspace/skyroom-record/browsers/chrome-headless-shell/linux-159.0.8154.112/chrome-headless-shell-linux64/chrome-headless-shell")
+
+
+CONTROL_WINDOW = 120  # seconds
+
+def verify_control(raw, key, now, seen):
+    """Return the command if raw is a fresh, correctly signed, non-replayed
+    control message, else None. Format: cmd|unix_ts|nonce|sig16 where sig16
+    is HMAC-SHA256(key, "cmd|unix_ts|nonce") truncated to 16 hex chars.
+    Never raises on malformed input: a bad message on the public topic must
+    be rejected, not crash the recording."""
+    if not key or not isinstance(raw, str):
+        return None
+    parts = raw.rsplit("|", 3)
+    if len(parts) != 4:
+        return None
+    cmd, ts_s, nonce, sig = parts
+    if not cmd or not nonce or len(nonce) > 64:
+        return None
+    try:
+        ts = int(ts_s)
+    except (TypeError, ValueError):
+        return None
+    if abs(now - ts) >= CONTROL_WINDOW:
+        return None
+    expected = hmac.new(key.encode(), (cmd + "|" + ts_s + "|" + nonce).encode(),
+                        hashlib.sha256).hexdigest()[:16]
+    if not hmac.compare_digest(sig, expected):
+        return None
+    for n, t in list(seen.items()):
+        if abs(now - t) >= CONTROL_WINDOW:
+            del seen[n]
+    if nonce in seen:
+        return None
+    seen[nonce] = ts
+    return cmd
 
 def init_script(ice):
     return """
@@ -123,7 +158,7 @@ async def main():
         await cdp.send("Page.startScreencast", {"format":"jpeg","quality":55,"maxWidth":1280,"maxHeight":800,"everyNthFrame":2})
         # stats during recording
         end = time.time() + seconds
-        dead = 0; reloaded = False
+        dead = 0; reloaded = False; seen_nonces = {}
         import threading
         def _ntfy():
             try:
@@ -143,11 +178,10 @@ async def main():
             # control channel: ntfy.sh topic (instant push)
             cmds = []
             for raw in globals().pop("_ntfy_queue", []):
-                import hmac, hashlib
-                key = os.environ.get("CONTROL_KEY","")
-                parts = raw.rsplit("|",2)
-                if key and len(parts)==3 and abs(time.time()-int(parts[1]))<120 and hmac.compare_digest(parts[2], hmac.new(key.encode(), (parts[0]+"|"+parts[1]).encode(), hashlib.sha256).hexdigest()[:16]):
-                    cmds.append(parts[0])
+                cmd = verify_control(raw, os.environ.get("CONTROL_KEY",""),
+                                     time.time(), seen_nonces)
+                if cmd is not None:
+                    cmds.append(cmd)
                 else:
                     print("CONTROL rejected unsigned", flush=True)
             for cmd in cmds:
@@ -224,4 +258,5 @@ async def main():
         vol = subprocess.run(["ffmpeg","-i",out,"-af","volumedetect","-f","null","-"],capture_output=True,text=True).stderr
         print([l.strip() for l in vol.splitlines() if "volume" in l], flush=True)
         print("SAVED", out, os.path.getsize(out), flush=True)
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
