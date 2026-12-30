@@ -16,7 +16,7 @@ jobs:
           pip install playwright
           playwright install --with-deps chromium
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - name: Record in 5-min chunks
+      - name: Record continuous
         env:
           ICE_POLICY: all
           CONTROL_KEY: ${{ secrets.CONTROL_KEY }}
@@ -32,3 +32,12 @@ jobs:
           name: class-recording
           path: out/*/full.mp4
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: class-recording-raw-audio
+          path: |
+            out/*/audio*.webm
+            out/*/frames.txt
+          retention-days: 7
+          if-no-files-found: ignore

@@ -129,7 +129,7 @@ async def main():
             try:
                 req = urllib.request.Request("https://ntfy.sh/muse-skyroom-8275/raw")
                 for line in urllib.request.urlopen(req, timeout=3600):
-                    globals()["_ntfy_cmd"] = line.decode().strip()
+                    globals().setdefault("_ntfy_queue", []).append(line.decode().strip())
             except Exception as e:
                 print("NTFY ERR", e, flush=True)
         threading.Thread(target=_ntfy, daemon=True).start()
@@ -141,22 +141,19 @@ async def main():
             except Exception:
                 alive = {"live":0,"ended":False}
             # control channel: ntfy.sh topic (instant push)
-            raw = globals().get("_ntfy_cmd","")
-            cmd = ""
-            if raw:
+            cmds = []
+            for raw in globals().pop("_ntfy_queue", []):
                 import hmac, hashlib
                 key = os.environ.get("CONTROL_KEY","")
                 parts = raw.rsplit("|",1)
                 if key and len(parts)==2 and hmac.compare_digest(parts[1], hmac.new(key.encode(), parts[0].encode(), hashlib.sha256).hexdigest()[:16]):
-                    cmd = parts[0]
+                    cmds.append(parts[0])
                 else:
                     print("CONTROL rejected unsigned", flush=True)
-            globals()["_ntfy_cmd"] = ""
-            if cmd and cmd != globals().get("_last_cmd",""):
-                globals()["_last_cmd"] = cmd
+            for cmd in cmds:
                 print("CONTROL:", cmd, flush=True)
                 if cmd == "leave":
-                    print("CONTROL leave, stopping", flush=True); break
+                    print("CONTROL leave, stopping", flush=True); globals()["_leave"]=True; break
                 if cmd.startswith("js "):
                     try:
                         print("JS RESULT", await pg.evaluate(cmd[3:]), flush=True)
@@ -168,6 +165,7 @@ async def main():
                         await pg.evaluate("""(msg) => { const box=document.querySelector('textarea, input[type=text]'); if(box){ box.focus(); document.execCommand('insertText', false, msg); box.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); } }""", msg)
                     except Exception as e:
                         print("CHAT ERR", e, flush=True)
+            if globals().get("_leave"): break
             if alive["live"] > 0 and not alive["ended"]:
                 dead = 0; reloaded = False
             else:
@@ -186,7 +184,10 @@ async def main():
                 if (alive["ended"] and dead >= 6) or (alive.get("users",99) <= 3 and not alive.get("operator") and dead >= 60):
                     print("SESSION CLOSED, stopping recording", flush=True)
                     break
-            stats = await pg.evaluate("""async () => { const out=[]; for(const pc of window.__pcs){ try{ const s=await pc.getStats(); s.forEach(r=>{ if(r.type==='inbound-rtp') out.push({kind:r.kind,bytes:r.bytesReceived,frames:r.framesDecoded,packets:r.packetsReceived,lost:r.packetsLost,audioLevel:r.audioLevel}); }); }catch(e){} } return out; }""")
+            try:
+                stats = await pg.evaluate("""async () => { const out=[]; for(const pc of window.__pcs){ try{ const s=await pc.getStats(); s.forEach(r=>{ if(r.type==='inbound-rtp') out.push({kind:r.kind,bytes:r.bytesReceived,frames:r.framesDecoded,packets:r.packetsReceived,lost:r.packetsLost,audioLevel:r.audioLevel}); }); }catch(e){} } return out; }""")
+            except Exception:
+                stats = []
             print(f"t={time.time()-t0:.0f}s frames={len(frames)} stats={stats}", flush=True)
         await cdp.send("Page.stopScreencast")
         try:
@@ -216,7 +217,7 @@ async def main():
         os.rename(os.path.join(outdir,segs[0]),os.path.join(outdir,"audio.webm"))
     r = subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i",os.path.join(outdir,"frames.txt"),
                         "-i",os.path.join(outdir,"audio.webm"),
-                        "-vf","fps=10,format=yuv420p","-c:v","libx264","-preset","veryfast","-c:a","aac","-shortest",out],
+                        "-vf","fps=10,format=yuv420p","-af","apad","-shortest","-c:v","libx264","-preset","veryfast","-c:a","aac",out],
                        capture_output=True, text=True)
     print("FFMPEG", r.returncode, r.stderr[-500:], flush=True)
     if os.path.exists(out):
