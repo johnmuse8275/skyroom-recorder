@@ -97,13 +97,21 @@ async def main():
         except Exception:
             await pg.evaluate("""() => { const b=document.querySelector('#btn_guest')||[...document.querySelectorAll('button')].find(x=>/join|ask to join|guest|مهمان|ورود/i.test(x.innerText)); if(b) b.click(); }""")
         # wait for room + live tracks
-        for i in range(45):
+        for i in range(max(45, min(seconds, 1800)//2)):
             try:
                 info = await pg.evaluate("""() => { const t={v:0,a:0,els:[]}; document.querySelectorAll('video,audio').forEach(el=>{ if(el.srcObject){ el.srcObject.getTracks().forEach(tr=>{ if(tr.readyState==='live') t[tr.kind==='video'?'v':'a']++; }); t.els.push({tag:el.tagName,w:el.videoWidth||0,h:el.videoHeight||0,paused:el.paused,ct:el.currentTime}); } }); return t; }""")
             except Exception:
                 info={"v":0,"a":0,"els":[]}
             if info["a"] and (info["v"] or i>15):
                 print("TRACKS", info, flush=True); break
+            if i and i % 20 == 0:
+                # Skyroom queue bug: session may start and queue empty without admitting us; refresh and re-enter.
+                print("QUEUE REFRESH", i, flush=True)
+                try:
+                    await pg.reload(wait_until="commit", timeout=30000); await pg.wait_for_timeout(8000)
+                    await pg.evaluate("""() => { const n=document.querySelector('#nickname'); if(n){ const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(n,'Guest'); n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } const b=document.querySelector('#btn_guest'); if(b) b.click(); }""")
+                except Exception as e:
+                    print("QUEUE REFRESH FAILED", e, flush=True)
             try:
                 await pg.evaluate("""() => { const els=[...document.querySelectorAll('button,[role=button]')]; const b=els.find(x=>/guest|مهمان/i.test(x.getAttribute('aria-label')||''))||els.find(x=>/join|پیوستن/i.test(x.getAttribute('aria-label')||''))||els.find(x=>/join as guest|ask to join|ادامه دادن به‌عنوان مهمان|درخواست پیوستن/i.test(x.innerText)); if(b) b.click(); }""")
             except Exception:
