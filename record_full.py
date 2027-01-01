@@ -104,7 +104,7 @@ async def main():
                 await pg.reload(wait_until="commit", timeout=30000); await pg.wait_for_timeout(8000)
                 await pg.evaluate("""() => { const n=document.querySelector('#nickname'); if(n){ const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(n,'Guest'); n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } const b=document.querySelector('#btn_guest'); if(b) b.click(); }""")
             except Exception as e: print("ENTRY REFRESH FAILED", e, flush=True)
-        for i in range(max(45, min(seconds, 1800)//2)):
+        for i in range(max(45, int(min(seconds, 1800))//2)):
             try:
                 info = await pg.evaluate("""() => { const t={v:0,a:0,els:[]}; document.querySelectorAll('video,audio').forEach(el=>{ if(el.srcObject){ el.srcObject.getTracks().forEach(tr=>{ if(tr.readyState==='live') t[tr.kind==='video'?'v':'a']++; }); t.els.push({tag:el.tagName,w:el.videoWidth||0,h:el.videoHeight||0,paused:el.paused,ct:el.currentTime}); } });
                 const txt=document.body.innerText||''; t.queue=/queue|waiting|please wait|صف|منتظر|در انتظار/i.test(txt);
