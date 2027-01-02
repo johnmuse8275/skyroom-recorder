@@ -16,6 +16,11 @@ jobs:
           pip install playwright
           playwright install --with-deps chromium
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Pin vc.sharif.edu (Sharif authoritative DNS unreachable 2027-01-02)
+        run: |
+          getent hosts vc.sharif.edu || echo "81.31.172.8 vc.sharif.edu" | sudo tee -a /etc/hosts
+          getent hosts vc.sharif.edu
+          curl -sk -m 20 -o /dev/null -w "vc https %{http_code} %{time_total}s\n" https://vc.sharif.edu/ch/s-rahimi || true
       - name: Record continuous
         env:
           ICE_POLICY: all
