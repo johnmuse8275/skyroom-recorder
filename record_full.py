@@ -91,18 +91,21 @@ async def main():
         pg.on("console", lambda m: print("console", m.type, m.text[:200], flush=True))
         target = url + ("&hl=en" if "?" in url else "?hl=en") if "meet.google.com" in url else url
         goto_start = time.time(); goto_deadline = goto_start + min(float(os.environ.get("LOAD_RETRY_SECONDS","600")), max(0, seconds-float(os.environ.get("MUX_UPLOAD_RESERVE_SECONDS","300"))))
-        attempt = 0
+        attempt = 0; retry_after = 0
         while True:
             try:
                 resp = await pg.goto(target, wait_until="commit", timeout=25000)
-                if resp and (resp.status >= 500 or resp.status == 429): raise Exception(f"HTTP {resp.status} ERR_CONNECTION")
+                if resp and (resp.status >= 500 or resp.status == 429):
+                    try: retry_after = min(float(resp.headers.get("retry-after", 0)), 300)
+                    except Exception: retry_after = 0
+                    raise Exception(f"HTTP {resp.status} ERR_CONNECTION")
                 if resp and resp.status >= 400: raise Exception(f"HTTP {resp.status} fatal")
                 break
             except Exception as e:
                 print("GOTO FAILED", attempt, e, flush=True); attempt += 1
                 if not any(x in str(e) for x in ("Timeout","ERR_NAME_NOT_RESOLVED","ERR_CONNECTION","ERR_TIMED_OUT","ERR_NETWORK","ERR_INTERNET_DISCONNECTED")): raise
                 if time.time() >= goto_deadline: raise
-                await pg.wait_for_timeout(10000)
+                await pg.wait_for_timeout(int(max(10, retry_after) * 1000)); retry_after = 0
         elapsed = time.time() - goto_start
         if elapsed > 60:
             seconds = seconds - elapsed
