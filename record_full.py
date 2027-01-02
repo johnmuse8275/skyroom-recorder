@@ -85,23 +85,24 @@ async def main():
     frames = []
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=CHROME, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--disable-dev-shm-usage"])
-        ctx = await b.new_context(ignore_https_errors=True, viewport={"width":1280,"height":800}, user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", locale="en-US", proxy=({"server":os.environ["PROXY"]} if os.environ.get("PROXY") else None))
+        ctx = await b.new_context(ignore_https_errors=False, viewport={"width":1280,"height":800}, user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", locale="en-US", proxy=({"server":os.environ["PROXY"]} if os.environ.get("PROXY") else None))
         await ctx.add_init_script(init_script(ice))
         pg = await ctx.new_page()
         pg.on("console", lambda m: print("console", m.type, m.text[:200], flush=True))
         target = url + ("&hl=en" if "?" in url else "?hl=en") if "meet.google.com" in url else url
-        goto_start = time.time(); goto_deadline = goto_start + min(seconds * 0.8, 4500)
+        goto_start = time.time(); goto_deadline = goto_start + min(float(os.environ.get("LOAD_RETRY_SECONDS","600")), max(0, seconds-300))
         attempt = 0
         while True:
             try:
                 await pg.goto(target, wait_until="commit", timeout=25000); break
             except Exception as e:
                 print("GOTO FAILED", attempt, e, flush=True); attempt += 1
+                if not any(x in str(e) for x in ("Timeout","ERR_NAME_NOT_RESOLVED","ERR_CONNECTION","ERR_TIMED_OUT","ERR_NETWORK","ERR_INTERNET_DISCONNECTED")): raise
                 if time.time() >= goto_deadline: raise
                 await pg.wait_for_timeout(10000)
         elapsed = time.time() - goto_start
         if elapsed > 60:
-            seconds = max(300, seconds - elapsed)
+            seconds = seconds - elapsed
             print("GOTO TOOK", int(elapsed), "s; recording seconds left", int(seconds), flush=True)
         await pg.wait_for_timeout(8000)
         await pg.evaluate("""() => { const n=document.querySelector('#nickname')||document.querySelector('input[type=text]'); if(n){ try{ const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(n,'Guest'); }catch(e){ n.value='Guest'; } n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } }""")

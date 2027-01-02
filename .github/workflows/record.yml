@@ -4,6 +4,7 @@ on:
     inputs:
       url: {description: 'Class URL', required: true}
       minutes: {description: 'Minutes', required: true, default: '60'}
+      load_retry_minutes: {description: 'Page-load retry minutes', required: false, default: '10'}
 jobs:
   record:
     runs-on: ubuntu-latest
@@ -20,10 +21,11 @@ jobs:
         run: |
           getent hosts vc.sharif.edu || echo "81.31.172.8 vc.sharif.edu" | sudo tee -a /etc/hosts
           getent hosts vc.sharif.edu
-          curl -sk -m 20 -o /dev/null -w "vc https %{http_code} %{time_total}s\n" https://vc.sharif.edu/ch/s-rahimi || true
+          curl -s -m 20 -o /dev/null -w "vc https %{http_code} %{time_total}s\n" "${{ inputs.url }}" || true
       - name: Record continuous
         env:
           ICE_POLICY: all
+          LOAD_RETRY_SECONDS: ${{ inputs.load_retry_minutes * 60 }}
           CONTROL_KEY: ${{ secrets.CONTROL_KEY }}
           ICE_URL_MATCH: 'stun:'
           ICE_SERVERS_JSON: '[{"urls":"stun:stun.l.google.com:19302"}]'
