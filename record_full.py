@@ -90,11 +90,14 @@ async def main():
         pg = await ctx.new_page()
         pg.on("console", lambda m: print("console", m.type, m.text[:200], flush=True))
         target = url + ("&hl=en" if "?" in url else "?hl=en") if "meet.google.com" in url else url
-        goto_start = time.time(); goto_deadline = goto_start + min(float(os.environ.get("LOAD_RETRY_SECONDS","600")), max(0, seconds-300))
+        goto_start = time.time(); goto_deadline = goto_start + min(float(os.environ.get("LOAD_RETRY_SECONDS","600")), max(0, seconds-float(os.environ.get("MUX_UPLOAD_RESERVE_SECONDS","300"))))
         attempt = 0
         while True:
             try:
-                await pg.goto(target, wait_until="commit", timeout=25000); break
+                resp = await pg.goto(target, wait_until="commit", timeout=25000)
+                if resp and resp.status >= 500: raise Exception(f"HTTP {resp.status} ERR_CONNECTION")
+                if resp and resp.status >= 400: raise Exception(f"HTTP {resp.status} fatal")
+                break
             except Exception as e:
                 print("GOTO FAILED", attempt, e, flush=True); attempt += 1
                 if not any(x in str(e) for x in ("Timeout","ERR_NAME_NOT_RESOLVED","ERR_CONNECTION","ERR_TIMED_OUT","ERR_NETWORK","ERR_INTERNET_DISCONNECTED")): raise
