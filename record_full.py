@@ -95,7 +95,7 @@ async def main():
         while True:
             try:
                 resp = await pg.goto(target, wait_until="commit", timeout=25000)
-                if resp and resp.status >= 500: raise Exception(f"HTTP {resp.status} ERR_CONNECTION")
+                if resp and (resp.status >= 500 or resp.status == 429): raise Exception(f"HTTP {resp.status} ERR_CONNECTION")
                 if resp and resp.status >= 400: raise Exception(f"HTTP {resp.status} fatal")
                 break
             except Exception as e:
