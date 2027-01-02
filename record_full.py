@@ -105,7 +105,9 @@ async def main():
                 print("GOTO FAILED", attempt, e, flush=True); attempt += 1
                 if not any(x in str(e) for x in ("Timeout","ERR_NAME_NOT_RESOLVED","ERR_CONNECTION","ERR_TIMED_OUT","ERR_NETWORK","ERR_INTERNET_DISCONNECTED")): raise
                 if time.time() >= goto_deadline: raise
-                await pg.wait_for_timeout(int(max(10, retry_after) * 1000)); retry_after = 0
+                wait_s = max(10, retry_after); retry_after = 0
+                if time.time() + wait_s > goto_deadline: raise
+                await pg.wait_for_timeout(int(wait_s * 1000))
         elapsed = time.time() - goto_start
         if elapsed > 60:
             seconds = seconds - elapsed
