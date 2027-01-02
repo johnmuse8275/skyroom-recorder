@@ -90,13 +90,19 @@ async def main():
         pg = await ctx.new_page()
         pg.on("console", lambda m: print("console", m.type, m.text[:200], flush=True))
         target = url + ("&hl=en" if "?" in url else "?hl=en") if "meet.google.com" in url else url
-        for attempt in range(8):
+        goto_start = time.time(); goto_deadline = goto_start + min(seconds * 0.8, 4500)
+        attempt = 0
+        while True:
             try:
-                await pg.goto(target, wait_until="commit", timeout=45000); break
+                await pg.goto(target, wait_until="commit", timeout=25000); break
             except Exception as e:
-                print("GOTO FAILED", attempt, e, flush=True)
-                if attempt == 7: raise
-                await pg.wait_for_timeout(5000)
+                print("GOTO FAILED", attempt, e, flush=True); attempt += 1
+                if time.time() >= goto_deadline: raise
+                await pg.wait_for_timeout(10000)
+        elapsed = time.time() - goto_start
+        if elapsed > 60:
+            seconds = max(300, seconds - elapsed)
+            print("GOTO TOOK", int(elapsed), "s; recording seconds left", int(seconds), flush=True)
         await pg.wait_for_timeout(8000)
         await pg.evaluate("""() => { const n=document.querySelector('#nickname')||document.querySelector('input[type=text]'); if(n){ try{ const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(n,'Guest'); }catch(e){ n.value='Guest'; } n.dispatchEvent(new Event('input',{bubbles:true})); n.dispatchEvent(new Event('change',{bubbles:true})); } }""")
         try:
